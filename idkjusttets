@@ -1,0 +1,216 @@
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+-- IDs
+local MUTED_ID = "rbxassetid://120380664033132"
+
+local FRAMES = {
+    "rbxassetid://133746354404505", -- Frame 1
+    "rbxassetid://123320899844380", -- Frame 2
+    "rbxassetid://131619421896258", -- Frame 3
+    "rbxassetid://107206849363701", -- Frame 4
+    "rbxassetid://81455347846051",  -- Frame 5
+}
+
+-- CONFIGURACIÓN DE VOZ
+local FRAME_SPEED = 0.07
+local VOLUME_THRESHOLD = 0.010
+local HIGH_VOLUME = 0.045
+local MEDIUM_VOLUME = 0.025
+
+-- CONFIGURACIÓN DEL TAMAÑO
+local MIN_SIZE = Vector2.new(40, 48)
+local MAX_SIZE = Vector2.new(52, 62)
+
+local NEAR_DISTANCE = 5
+local FAR_DISTANCE = 35
+local SIZE_SMOOTHNESS = 5
+
+local animationConnection = nil
+local frameIndex = 1
+local accumulator = 0
+local isCurrentlyAnimating = false
+
+local function setup(character)
+    local head = character:WaitForChild("Head")
+
+    local old = head:FindFirstChild("VoiceChat2023")
+    if old then
+        old:Destroy()
+    end
+
+    if animationConnection then
+        animationConnection:Disconnect()
+        animationConnection = nil
+    end
+
+    -- BILLBOARD
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "VoiceChat2023"
+    billboard.Adornee = head
+    billboard.Size = UDim2.fromOffset(MIN_SIZE.X, MIN_SIZE.Y)
+    billboard.StudsOffset = Vector3.new(0, 2.4, 0)
+    billboard.AlwaysOnTop = true
+    billboard.LightInfluence = 0
+    billboard.Parent = head
+
+    -- TRIANGULITO INFERIOR
+    local tail = Instance.new("Frame")
+    tail.Name = "BubbleTail"
+    tail.Size = UDim2.fromScale(0.27, 0.27)
+    tail.Position = UDim2.fromScale(0.365, 0.68)
+    tail.Rotation = 45
+    tail.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    tail.BorderSizePixel = 0
+    tail.ZIndex = 1
+    tail.Parent = billboard
+
+    -- BURBUJA BLANCA
+    local bubble = Instance.new("Frame")
+    bubble.Name = "VoiceBubble"
+    bubble.Size = UDim2.fromScale(0.92, 0.82)
+    bubble.Position = UDim2.fromScale(0.04, 0.02)
+    bubble.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    bubble.BorderSizePixel = 0
+    bubble.ZIndex = 2
+    bubble.Parent = billboard
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 11)
+    corner.Parent = bubble
+
+    -- ICONO / ANIMACIÓN
+    local image = Instance.new("ImageLabel")
+    image.Name = "VoiceIcon"
+    image.Size = UDim2.fromScale(0.68, 0.68)
+    image.Position = UDim2.fromScale(0.16, 0.16)
+    image.BackgroundTransparency = 1
+    image.Image = MUTED_ID
+    image.ScaleType = Enum.ScaleType.Fit
+    image.ZIndex = 3
+    image.Parent = bubble
+
+    -- AUDIO
+    local audioInput = player:WaitForChild("AudioDeviceInput", 15)
+
+    if not audioInput then
+        warn("No se encontró AudioDeviceInput")
+        return
+    end
+
+    local analyzer = Instance.new("AudioAnalyzer")
+    analyzer.Name = "VoiceAnalyzer"
+    analyzer.Parent = character
+
+    local wire = Instance.new("Wire")
+    wire.SourceInstance = audioInput
+    wire.TargetInstance = analyzer
+    wire.Parent = analyzer
+
+    frameIndex = 1
+    accumulator = 0
+    isCurrentlyAnimating = false
+
+    local currentSize = MIN_SIZE
+
+    -- ACTUALIZACIÓN
+    animationConnection = RunService.Heartbeat:Connect(function(delta)
+
+        -- TAMAÑO SEGÚN LA DISTANCIA DE LA CÁMARA
+        local camera = workspace.CurrentCamera
+
+        if camera then
+            local distance = (camera.CFrame.Position - head.Position).Magnitude
+
+            local alpha = math.clamp(
+                (distance - NEAR_DISTANCE) /
+                (FAR_DISTANCE - NEAR_DISTANCE),
+                0,
+                1
+            )
+
+            local targetSize = MIN_SIZE:Lerp(MAX_SIZE, alpha)
+
+            local smoothAlpha = math.clamp(
+                delta * SIZE_SMOOTHNESS,
+                0,
+                1
+            )
+
+            currentSize = currentSize:Lerp(targetSize, smoothAlpha)
+
+            billboard.Size = UDim2.fromOffset(
+                currentSize.X,
+                currentSize.Y
+            )
+        end
+
+        -- DETECCIÓN DE VOZ
+        local volume = analyzer.RmsLevel
+
+        if volume >= VOLUME_THRESHOLD then
+
+            if not isCurrentlyAnimating then
+                isCurrentlyAnimating = true
+                accumulator = 0
+            end
+
+            accumulator += delta
+
+            if accumulator >= FRAME_SPEED then
+                accumulator -= FRAME_SPEED
+
+                local firstFrame, secondFrame
+
+                if volume >= HIGH_VOLUME then
+                    -- VOZ ALTA: FRAMES 1 Y 2
+                    firstFrame, secondFrame = 1, 2
+
+                elseif volume >= MEDIUM_VOLUME then
+                    -- VOZ MEDIA: FRAMES 3 Y 2
+                    firstFrame, secondFrame = 3, 2
+
+                else
+                    -- VOZ BAJA: FRAMES 4 Y 5
+                    firstFrame, secondFrame = 4, 5
+                end
+
+                if frameIndex == firstFrame then
+                    frameIndex = secondFrame
+                else
+                    frameIndex = firstFrame
+                end
+
+                image.Image = FRAMES[frameIndex]
+            end
+
+        else
+            -- SILENCIO
+            isCurrentlyAnimating = false
+
+            local isActive = false
+
+            pcall(function()
+                isActive = audioInput.Active and not audioInput.Muted
+            end)
+
+            if isActive then
+                image.Image = FRAMES[5]
+            else
+                image.Image = MUTED_ID
+            end
+
+            frameIndex = 1
+        end
+    end)
+end
+
+-- INICIAR
+if player.Character then
+    setup(player.Character)
+end
+
+player.CharacterAdded:Connect(setup)
